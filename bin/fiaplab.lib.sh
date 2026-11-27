@@ -527,9 +527,32 @@ prepare_terraform_projects() {
 # TERRAFORM
 # ============================================================
 
+# ensure_terraform [--force]
+#
+# Sem --force: nao faz nada se JA existe um terraform no PATH -- e o
+# que todo script quer, inclusive um terraform de outra versao, que
+# funciona igual para o lab.
+#
+# Com --force: reinstala a TERRAFORM_VERSION desta lib. Tira o binario
+# antigo da frente primeiro, senao "install" escreveria no mesmo lugar
+# sem garantia nenhuma quando o terraform do PATH vem de outro
+# diretorio (CloudShell com versao pre-instalada). Usado pelo
+# config.sh, quando a versao instalada divergiu ou o binario quebrou.
+# shellcheck disable=SC2120  # --force vem do config.sh, outro arquivo
 ensure_terraform() {
 
-    command -v terraform >/dev/null 2>&1 && return 0
+    local FORCE=""
+    [ "$1" = "--force" ] && FORCE=1
+
+    if [ -z "$FORCE" ]; then
+        command -v terraform >/dev/null 2>&1 && return 0
+    else
+        local ATUAL
+        ATUAL="$(command -v terraform 2>/dev/null)"
+        [ -n "$ATUAL" ] && sudo rm -f "$ATUAL" 2>/dev/null
+        sudo rm -f /usr/local/bin/terraform 2>/dev/null
+        hash -r 2>/dev/null
+    fi
 
     echo ""
     echo ">> Instalando Terraform ${TERRAFORM_VERSION}..."
