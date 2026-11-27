@@ -24,8 +24,9 @@
 #   config.sh                    menu interativo
 #   config.sh --status           diagnostico das duas (nao instala)
 #   config.sh --garantir         instala o que faltar (idempotente)
-#   config.sh --terraform        reinstala o Terraform da lib
-#   config.sh --ansible          recria o virtualenv do Ansible
+#   config.sh --refazer          reinstala as duas, uma confirmacao
+#   config.sh --terraform        reinstala so o Terraform da lib
+#   config.sh --ansible          recria so o virtualenv do Ansible
 #   config.sh --dump             ansible-config dump --only-changed
 #   config.sh --ping [projeto]   ansible -m ping nas VMs do projeto
 #   config.sh --ajuda
@@ -245,6 +246,10 @@ cfg_garantir() {
 cfg_terraform() {
 
     local VER_ATUAL CONFIRMA
+    # --sim: ja confirmado por quem chamou (o cfg_refazer pergunta uma
+    # vez pelas duas, em vez de um prompt por ferramenta).
+    local SEM_CONFIRMA=""
+    [ "$1" = "--sim" ] && SEM_CONFIRMA=1
 
     VER_ATUAL="$(tf_versao_instalada)"
 
@@ -261,7 +266,7 @@ cfg_terraform() {
     echo "Não afeta a infraestrutura na AWS nem o state."
     echo ""
 
-    if [ -z "$FIAPLAB_YES" ]; then
+    if [ -z "$FIAPLAB_YES" ] && [ -z "$SEM_CONFIRMA" ]; then
         read -rp "Confirma reinstalar? (s/N): " CONFIRMA
         [[ "$CONFIRMA" =~ ^[Ss]$ ]] || { echo "Cancelado."; return 0; }
     fi
@@ -295,6 +300,8 @@ cfg_terraform() {
 cfg_ansible() {
 
     local CONFIRMA
+    local SEM_CONFIRMA=""
+    [ "$1" = "--sim" ] && SEM_CONFIRMA=1
 
     echo ""
     echo "========================================"
@@ -310,7 +317,7 @@ cfg_ansible() {
     echo "Não afeta a infraestrutura na AWS nem o state do Terraform."
     echo ""
 
-    if [ -z "$FIAPLAB_YES" ]; then
+    if [ -z "$FIAPLAB_YES" ] && [ -z "$SEM_CONFIRMA" ]; then
         read -rp "Confirma recriar? (s/N): " CONFIRMA
         [[ "$CONFIRMA" =~ ^[Ss]$ ]] || { echo "Cancelado."; return 0; }
     fi
@@ -331,6 +338,85 @@ cfg_ansible() {
     echo ""
     echo "✅ Ansible pronto: $("$ANSIBLE_VENV/bin/ansible" --version 2>/dev/null | head -1)"
     echo ""
+
+    return 0
+}
+
+
+# ============================================================
+# REFAZER : reinstala as duas ferramentas, com UMA confirmacao
+#
+# E o que a opcao "Ferramentas do lab" do menu principal chama
+# quando o aluno quer o conserto completo. Chamar --terraform e
+# --ansible em sequencia daria dois cabecalhos e dois prompts;
+# aqui pergunta-se uma vez e as duas rodam com --sim.
+#
+# Note a escada: --garantir resolve a maioria dos casos em
+# segundos (instala so o que falta); isto e o passo seguinte,
+# para quando o que esta instalado esta QUEBRADO.
+# ============================================================
+
+cfg_refazer() {
+
+    local CONFIRMA RC_TF RC_AN
+
+    echo ""
+    echo "========================================"
+    echo " REFAZER AS FERRAMENTAS DO LAB"
+    echo "========================================"
+    echo ""
+    echo "Vai reinstalar as duas, do zero:"
+    echo ""
+    echo "   Terraform  $TERRAFORM_VERSION      (~30 MB)"
+    echo "   Ansible    $ANSIBLE_VENV  (~50 MB, ~500 MB no /tmp)"
+    echo ""
+    echo "Leva 2-3 minutos. NÃO mexe na AWS: não toca em state, VM,"
+    echo "bucket nem credencial -- só no /tmp desta sessão."
+    echo ""
+    echo "ℹ️ Se a dúvida é só \"está instalado?\", a opção 2"
+    echo "   (verificar/instalar) resolve em segundos."
+    echo ""
+
+    if [ -z "$FIAPLAB_YES" ]; then
+        read -rp "Confirma refazer as duas? (s/N): " CONFIRMA
+        [[ "$CONFIRMA" =~ ^[Ss]$ ]] || { echo "Cancelado."; return 0; }
+    fi
+
+    cfg_terraform --sim
+    RC_TF=$?
+
+    cfg_ansible --sim
+    RC_AN=$?
+
+    # Os links .terraform e o cache moram no /tmp e podem ter ido
+    # junto; refazer custa nada.
+    prepare_tmp_environment
+    prepare_terraform_projects
+
+    echo "========================================"
+    echo " RESULTADO"
+    echo "========================================"
+    echo ""
+
+    if [ "$RC_TF" -eq 0 ]; then
+        echo "   ✅ Terraform: $(terraform version 2>/dev/null | head -1)"
+    else
+        echo "   ❌ Terraform: falhou"
+    fi
+
+    if [ "$RC_AN" -eq 0 ]; then
+        echo "   ✅ Ansible  : $("$ANSIBLE_VENV/bin/ansible" --version 2>/dev/null | head -1)"
+    else
+        echo "   ❌ Ansible  : falhou"
+    fi
+
+    echo ""
+
+    if [ "$RC_TF" -ne 0 ] || [ "$RC_AN" -ne 0 ]; then
+        echo "   Verifique a conexão de rede do CloudShell e tente de novo."
+        echo ""
+        return 1
+    fi
 
     return 0
 }
@@ -466,6 +552,11 @@ case "$1" in
         exit $?
         ;;
 
+    --refazer|refazer)
+        cfg_refazer
+        exit $?
+        ;;
+
     --terraform|-t|terraform)
         cfg_terraform
         exit $?
@@ -534,11 +625,12 @@ while true; do
     echo "========================================"
     echo ""
     echo "1) Diagnóstico completo"
-    echo "2) Verificar/instalar as duas (idempotente)"
-    echo "3) Reinstalar o Terraform"
-    echo "4) Recriar o ambiente virtual do Ansible"
-    echo "5) Configuração efetiva do Ansible (ansible-config dump)"
-    echo "6) Testar conexão com as VMs (ansible -m ping)"
+    echo "2) Verificar/instalar o que faltar (idempotente, segundos)"
+    echo "3) Refazer as duas do zero (Terraform + Ansible, 2-3 min)"
+    echo "4) Reinstalar só o Terraform"
+    echo "5) Recriar só o ambiente virtual do Ansible"
+    echo "6) Configuração efetiva do Ansible (ansible-config dump)"
+    echo "7) Testar conexão com as VMs (ansible -m ping)"
     echo "0) Sair"
     echo ""
 
@@ -550,13 +642,15 @@ while true; do
 
         2) cfg_garantir ;;
 
-        3) cfg_terraform ;;
+        3) cfg_refazer ;;
 
-        4) cfg_ansible ;;
+        4) cfg_terraform ;;
 
-        5) cfg_dump ;;
+        5) cfg_ansible ;;
 
-        6)
+        6) cfg_dump ;;
+
+        7)
             echo ""
             read -rp "Projeto [$PROJETO_DEFAULT]: " P
             cfg_ping "${P:-$PROJETO_DEFAULT}"

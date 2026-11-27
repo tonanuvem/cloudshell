@@ -278,6 +278,7 @@ while true; do
     echo "3) Conectar via SSH"
     echo "4) Atualizar credenciais na VM"
     echo "5) Destruir ou Refazer ambiente"
+    echo "6) Ferramentas do lab (Terraform/Ansible)"
     echo "0) Sair"
     echo ""
 
@@ -346,6 +347,22 @@ while true; do
         5)
             destruir_ou_refazer
             pause_menu
+            ;;
+
+        6)
+            # Ferramentas do CloudShell, nao da AWS: o config.sh so
+            # mexe no /tmp (binario do Terraform, virtualenv do
+            # Ansible, links .terraform), entao nao entrou no item 5,
+            # onde TODAS as opcoes destroem recurso na conta.
+            #
+            # Abre o menu do config.sh em vez de reinstalar direto: ele
+            # tem a ordem que conserta mais rapido -- diagnostico,
+            # depois "instalar o que faltar" (segundos) e so no fim
+            # refazer as duas do zero (2-3 min).
+            #
+            # Sem aws_require: funciona com credencial vencida, que e
+            # justamente quando o aluno vem consertar ferramenta.
+            "$BIN_DIR/config.sh"
             ;;
 
         0)
