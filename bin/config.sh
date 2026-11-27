@@ -57,6 +57,16 @@ tf_versao_instalada() {
     terraform version 2>/dev/null | head -1 | sed -n 's/^Terraform v//p'
 }
 
+# Versao do PACOTE ansible no venv ("14.6.0") -- e o que ANSIBLE_VERSION
+# fixa. Nao confundir com "ansible --version", que mostra o core
+# ("2.21.6"): sao numeracoes diferentes, e o core e o que aparece nos
+# erros dos playbooks, entao o diagnostico mostra os dois.
+ansible_versao_instalada() {
+    [ -x "$ANSIBLE_VENV/bin/python" ] || return 1
+    "$ANSIBLE_VENV/bin/python" -m pip show ansible 2>/dev/null |
+        sed -n 's/^Version: //p'
+}
+
 
 # ============================================================
 # STATUS : diagnostico das duas ferramentas
@@ -67,7 +77,7 @@ tf_versao_instalada() {
 
 cfg_status() {
 
-    local TF_BIN TF_VER ANSIBLE_OK=0 TF_OK=0
+    local TF_BIN TF_VER AN_VER ANSIBLE_OK=0 TF_OK=0
     local SUBDIR PROJETO LINK F
 
     echo ""
@@ -160,8 +170,18 @@ cfg_status() {
        [ -x "$ANSIBLE_VENV/bin/ansible-playbook" ]; then
 
         ANSIBLE_OK=1
-        echo "   versão     : $("$ANSIBLE_VENV/bin/ansible" --version 2>/dev/null | head -1)"
+        AN_VER="$(ansible_versao_instalada)"
+
+        echo "   pacote     : ${AN_VER:-desconhecido}   (esperado: $ANSIBLE_VERSION)"
+        echo "   core       : $("$ANSIBLE_VENV/bin/ansible" --version 2>/dev/null | head -1)"
         echo "   python     : $(python3 --version 2>&1 | head -1)"
+
+        if [ -n "$AN_VER" ] && [ "$AN_VER" != "$ANSIBLE_VERSION" ]; then
+            # Venv criado antes do pin, ou com ANSIBLE_VERSION no
+            # ambiente. Nao impede nada, mas e a explicacao de
+            # "o playbook falha so na minha maquina".
+            echo "   ⚠️ versão diferente da fixada na lib (opção 5 recria)"
+        fi
 
         case ":$PATH:" in
             *":$ANSIBLE_VENV/bin:"*) echo "   PATH       : venv no PATH ✅" ;;
@@ -312,8 +332,8 @@ cfg_ansible() {
     echo ""
     echo "   $ANSIBLE_VENV"
     echo ""
-    echo "Baixa ~50 MB (pip install ansible), ocupa ~500 MB no /tmp"
-    echo "e leva 1-2 minutos."
+    echo "Instala a versão fixada na lib: ansible $ANSIBLE_VERSION."
+    echo "Baixa ~50 MB, ocupa ~500 MB no /tmp e leva 1-2 minutos."
     echo "Não afeta a infraestrutura na AWS nem o state do Terraform."
     echo ""
 
@@ -367,8 +387,8 @@ cfg_refazer() {
     echo ""
     echo "Vai reinstalar as duas, do zero:"
     echo ""
-    echo "   Terraform  $TERRAFORM_VERSION      (~30 MB)"
-    echo "   Ansible    $ANSIBLE_VENV  (~50 MB, ~500 MB no /tmp)"
+    echo "   Terraform  $TERRAFORM_VERSION   (~30 MB)"
+    echo "   Ansible    $ANSIBLE_VERSION   (~50 MB, ~500 MB no /tmp)"
     echo ""
     echo "Leva 2-3 minutos. NÃO mexe na AWS: não toca em state, VM,"
     echo "bucket nem credencial -- só no /tmp desta sessão."
@@ -617,7 +637,9 @@ while true; do
     fi
 
     if [ -x "$ANSIBLE_VENV/bin/ansible" ]; then
-        printf 'Ansible  : ✅ %s\n' "$("$ANSIBLE_VENV/bin/ansible" --version 2>/dev/null | head -1)"
+        printf 'Ansible  : ✅ %s  (pacote %s)\n' \
+            "$("$ANSIBLE_VENV/bin/ansible" --version 2>/dev/null | head -1)" \
+            "$(ansible_versao_instalada)"
     else
         echo "Ansible  : ❌ não instalado"
     fi

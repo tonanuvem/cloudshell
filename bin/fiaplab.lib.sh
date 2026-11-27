@@ -38,6 +38,23 @@ INVENTORY_FILE=""
 
 TERRAFORM_VERSION="1.16.0"
 
+# Ansible fixado pelo mesmo motivo do Terraform, e com mais urgencia:
+# o venv e recriado a cada sessao (o CloudShell apaga o /tmp), e um
+# "pip install ansible" sem pin pega o que estiver no PyPI NAQUELE DIA.
+# Medido nesta base: em 05/11 um venv novo vinha com ansible 14.6.0
+# (core 2.21.6); em 27/11, com 15.0.0 (core 2.22.0). Ou seja, no meio
+# do semestre um aluno recria o venv, ganha um core novo e um playbook
+# que funcionava passa a falhar so na maquina dele -- o erro mais caro
+# de diagnosticar em sala.
+#
+# Fixado na versao com que os playbooks do repo config foram medidos e
+# ajustados (os tetos de async das tasks de apt saem de medicao, nao de
+# palpite). Promover e deliberado: teste com uma turma antes.
+#
+# Aceita variavel de ambiente para experimentar sem editar arquivo:
+#     ANSIBLE_VERSION=15.0.0 ~/cloudshell/bin/config.sh --ansible
+ANSIBLE_VERSION="${ANSIBLE_VERSION:-14.6.0}"
+
 AWS_REGION="${AWS_REGION:-us-east-1}"
 
 # Code-server (VM do fiaplab): porta e filtro da tag Name usados
@@ -597,13 +614,18 @@ ensure_terraform() {
 
 ensure_ansible() {
 
+    # Aceita o venv que existe, mesmo de outra versao -- igual ao
+    # ensure_terraform. Reinstalar 500 MB no meio de um criar.sh por
+    # causa de divergencia de versao atrasaria a aula; quem avisa e o
+    # diagnostico do config.sh, que compara com ANSIBLE_VERSION e
+    # manda recriar (opcao 5) quando interessa.
     if [ -x "$ANSIBLE_VENV/bin/ansible" ] && \
        [ -x "$ANSIBLE_VENV/bin/ansible-playbook" ]; then
         return 0
     fi
 
     echo ""
-    echo ">> Recriando ambiente virtual do Ansible..."
+    echo ">> Recriando ambiente virtual do Ansible ${ANSIBLE_VERSION}..."
     echo ""
 
     rm -rf "$ANSIBLE_VENV"
@@ -613,8 +635,10 @@ ensure_ansible() {
         return 1
     }
 
-    "$ANSIBLE_VENV/bin/pip" install --no-cache-dir ansible || {
-        echo "Nao foi possivel instalar o Ansible."
+    # Versao fixada (ANSIBLE_VERSION), nao a do dia: ver o comentario
+    # do pin no topo desta lib.
+    "$ANSIBLE_VENV/bin/pip" install --no-cache-dir "ansible==${ANSIBLE_VERSION}" || {
+        echo "Nao foi possivel instalar o Ansible ${ANSIBLE_VERSION}."
         return 1
     }
 
