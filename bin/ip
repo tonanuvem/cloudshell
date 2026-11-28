@@ -70,8 +70,13 @@ if [ "${#VMS[@]}" -eq 0 ]; then
         echo "Aguarde ~30s e rode  ./ip  novamente para ver as URLs."
     fi
 elif [ "${#VMS[@]}" -eq 1 ]; then
-    # 1 VM: mesmo formato de sempre (só a URL).
+    # 1 VM: mesmo formato de sempre (só a URL), mais o VS Code Tunnel.
+    # O "./ip" e o comando que o aluno mais repete: aqui o link vem da
+    # VM (vscode_sync_cache), e nao so do cache, para nunca mostrar um
+    # tunel desativado ou de uma VM refeita.
+    vscode_sync_cache >/dev/null 2>&1
     codeserver_callout "${VMS[0]##*$'\t'}"
+    vscode_callout "${VMS[0]%%$'\t'*}"
 else
     echo ""
     echo "  ${C_BADGE} ABRA O FIAP LAB NO NAVEGADOR ${C_OFF}"
@@ -86,6 +91,25 @@ else
     done
     echo ""
     echo "      senha: ${C_BOLD}${CODE_SERVER_PASSWORD}${C_OFF}"
+    echo ""
+
+    # VS Code Tunnel de cada VM que o tiver ativo; sem nenhum, a dica.
+    vscode_sync_cache >/dev/null 2>&1
+    TEM_VSCODE=0
+    for VM in "${VMS[@]}"; do
+        VM_NAME="${VM%%$'\t'*}"
+        N="$(vscode_cache_get "$VM_NAME")"
+        [ -n "$N" ] || continue
+        if [ "$TEM_VSCODE" = "0" ]; then
+            echo "  ${C_DIM}ou o VS Code no navegador (entre com o GitHub):${C_OFF}"
+            echo ""
+            TEM_VSCODE=1
+        fi
+        printf '      %-20s %s%s%s\n' "$VM_NAME" "$C_URL" "$(vscode_link "$N")" "$C_OFF"
+    done
+    if [ "$TEM_VSCODE" = "0" ]; then
+        echo "  ${C_DIM}A rede bloqueia o IP? Use a opção 7) VS Code no navegador do ~/fiaplab.sh.${C_OFF}"
+    fi
     echo ""
 fi
 

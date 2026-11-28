@@ -1082,7 +1082,7 @@ vscode_callout() {
         echo ""
         echo "      ${C_URL}$(vscode_link "$N")${C_OFF}"
     else
-        echo "  ${C_DIM}A rede bloqueia o IP? Use 7) VS Code no navegador.${C_OFF}"
+        echo "  ${C_DIM}A rede bloqueia o IP? Use a opção 7) VS Code no navegador do ~/fiaplab.sh.${C_OFF}"
     fi
     echo ""
 }
