@@ -258,6 +258,9 @@ echo ""
 echo ">> Atualizando credenciais da VM..."
 refresh_vm_credentials auto
 
+# Endereco do VS Code Tunnel de cada VM, para o cabecalho (best-effort).
+vscode_sync_cache >/dev/null 2>&1
+
 while true; do
 
     # O CloudShell pode ter limpado o /tmp entre sessoes (rapido).
@@ -279,6 +282,7 @@ while true; do
     echo "4) Atualizar credenciais na VM"
     echo "5) Destruir ou Refazer ambiente"
     echo "6) Ferramentas do lab (Terraform/Ansible)"
+    echo "7) VS Code no navegador (vscode.dev)"
     echo "0) Sair"
     echo ""
 
@@ -363,6 +367,16 @@ while true; do
             # Sem aws_require: funciona com credencial vencida, que e
             # justamente quando o aluno vem consertar ferramenta.
             "$BIN_DIR/config.sh"
+            ;;
+
+        7)
+            # Alternativa ao http://IP:8099 para redes que bloqueiam o
+            # IP da AWS: VS Code Tunnel, aberto pela propria VM. O
+            # trabalho e do vscode.sh do repo config, rodado na VM.
+            if aws_require; then
+                "$BIN_DIR/vscode.sh"
+            fi
+            pause_menu
             ;;
 
         0)

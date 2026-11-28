@@ -67,6 +67,16 @@ FIAPLAB_NAME_FILTER="${FIAPLAB_NAME_FILTER:-fiaplab-*}"
 # com CODE_SERVER_PASSWORD se mudar la.
 CODE_SERVER_PASSWORD="${CODE_SERVER_PASSWORD:-fiap}"
 
+# VS Code no navegador (vscode.dev): o vscode.sh do repo config roda NA
+# VM (como o dns.sh) e guarda o nome do tunel em ~/.fiap_vscode_nome.
+# O menu so mostra o endereco a partir de um cache local, para nao
+# abrir SSH a cada vez que redesenha (ver vscode_sync_cache).
+VSCODE_SH_URL="${VSCODE_SH_URL:-https://raw.githubusercontent.com/tonanuvem/config/main/vscode.sh}"
+
+# Comando remoto: imprime o nome do tunel so se o servico estiver
+# habilitado (um tunel desativado nao deve aparecer no menu).
+VSCODE_REMOTE_NOME='[ -s ~/.fiap_vscode_nome ] && systemctl --user is-enabled code-tunnel.service >/dev/null 2>&1 && tr -d "[:space:]" < ~/.fiap_vscode_nome'
+
 # Cores ANSI para destacar a URL do code-server no menu. So quando
 # a saida e um terminal (tty); em pipe/arquivo ficam vazias.
 if [ -t 1 ]; then
@@ -989,6 +999,61 @@ codeserver_callout() {
 }
 
 
+# ============================================================
+# VS CODE TUNNEL : cache por VM do nome do tunel
+#
+# A fonte da verdade e o ~/.fiap_vscode_nome NA VM; aqui fica uma copia
+# por nome de VM (fiaplab-1, ...) no ~/.fiaplab, atualizada pela opcao
+# do menu e no boot (vscode_sync_cache), so para o cabecalho.
+# ============================================================
+
+_vscode_key() {
+    printf 'VSCODE_%s' "$(printf '%s' "$1" | tr -c 'A-Za-z0-9_' '_')"
+}
+
+vscode_cache_get() { cfg_get "$(_vscode_key "$1")"; }
+vscode_cache_set() { cfg_set "$(_vscode_key "$1")" "$2"; }
+
+vscode_link() {
+    echo "https://vscode.dev/tunnel/$1/home/${FIAPLAB_SSH_USER:-ubuntu}"
+}
+
+# Le o nome do tunel de cada VM em execucao (best-effort, sem prompt).
+vscode_sync_cache() {
+
+    local KEY="$ENV_DIR/labsuser.pem" NAME IP N
+
+    [ -f "$KEY" ] || return 0
+
+    while IFS=$'\t' read -r NAME IP; do
+        [ -n "$IP" ] && [ "$IP" != "None" ] || continue
+        N=$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=error \
+                -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                -i "$KEY" "${FIAPLAB_SSH_USER:-ubuntu}@$IP" \
+                "$VSCODE_REMOTE_NOME" 2>/dev/null </dev/null) || N=""
+        vscode_cache_set "$NAME" "$N"
+    done < <(fiaplab_running_name_ip)
+
+    return 0
+}
+
+# Linha do VS Code no cabecalho, logo abaixo do code-server.
+vscode_callout() {
+
+    local N
+    N=$(vscode_cache_get "$1")
+
+    if [ -n "$N" ]; then
+        echo "  ${C_DIM}ou o VS Code no navegador (entre com o GitHub):${C_OFF}"
+        echo ""
+        echo "      ${C_URL}$(vscode_link "$N")${C_OFF}"
+    else
+        echo "  ${C_DIM}A rede bloqueia o IP? Use 7) VS Code no navegador.${C_OFF}"
+    fi
+    echo ""
+}
+
+
 show_vm_status() {
 
     local LINHAS NAME STATE IP TYPE ID
@@ -1014,6 +1079,7 @@ show_vm_status() {
             # No CloudShell o clique nao abre o link, entao a URL fica
             # sozinha numa linha, em destaque, para copiar e colar.
             codeserver_callout "$IP"
+            vscode_callout "$NAME"
         elif [ "$STATE" = "running" ]; then
             echo "Code-server : aguardando IP público..."
         else
