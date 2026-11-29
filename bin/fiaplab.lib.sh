@@ -1196,6 +1196,26 @@ fiaplab_running_ip() {
     fiaplab_running_ips | head -1
 }
 
+# "ip<TAB>perfil" de cada VM do fiaplab em execucao.
+#
+# O perfil e o nome final do ARN do IamInstanceProfile
+# ("LabInstanceProfile"), ou "-" quando nao ha perfil anexado. Serve
+# para o refresh automatico saber em quais VMs a credencial estatica
+# ainda e necessaria: lido da AWS, sem SSH nem consulta ao IMDS.
+fiaplab_running_ip_profile() {
+    aws ec2 describe-instances \
+        --filters "Name=tag:Name,Values=${FIAPLAB_NAME_FILTER}" \
+                  "Name=instance-state-name,Values=running" \
+        --query 'Reservations[].Instances[].[PublicIpAddress,IamInstanceProfile.Arn]' \
+        --output text 2>/dev/null |
+    awk -F'\t' '$1 != "" && $1 != "None" {
+        perfil = $2
+        if (perfil == "" || perfil == "None") perfil = "-"
+        else sub(/.*\//, "", perfil)
+        print $1 "\t" perfil
+    }'
+}
+
 # "nome<TAB>ip" de cada VM do fiaplab em execucao, ordenado por nome
 # (fiaplab-1 ... fiaplab-9 -- ordem alfabetica = numerica com 1 digito,
 # e a conta do lab tem no maximo 9 instancias).
@@ -1673,6 +1693,17 @@ _read_manual_credentials() {
 # automatico estiver expirado (sessao do CloudShell vencida), oferece
 # colar as credenciais manualmente (AWS Academy). So envia depois de
 # validar, e valida tambem DENTRO da VM ao final.
+#
+# refresh_vm_credentials auto   (boot do menu)
+#     best-effort e sem prompt. PULA as VMs que ja tem instance profile:
+#     para elas a credencial estatica e um retrocesso, nao um servico --
+#     o arquivo sombrearia o IMDS e devolveria o token que expira.
+#
+# refresh_vm_credentials        (opcao 4 do menu)
+#     o fallback explicito. Copia em todas as VMs em execucao, inclusive
+#     nas que tem perfil, e avisa quando a copia vai se sobrepor ao IMDS.
+#     Existe para o caso em que o perfil nao basta ou nao esta anexado --
+#     ficar sem acesso e pior que ter acesso que expira.
 # ============================================================
 
 # Envia as credenciais para UMA VM e valida. Espera que o ambiente ja
@@ -1767,15 +1798,47 @@ refresh_vm_credentials() {
         [ -f "$CRED_DIR/config" ] && export AWS_CONFIG_FILE="$CRED_DIR/config"
         unset AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN
 
-        mapfile -t IPS < <(fiaplab_running_ips)
+        mapfile -t PARES < <(fiaplab_running_ip_profile)
 
-        if [ "${#IPS[@]}" -eq 0 ]; then
+        if [ "${#PARES[@]}" -eq 0 ]; then
             if [ "$MODE" = "auto" ]; then
                 echo "ℹ️ Nenhuma VM em execução — credenciais não atualizadas."
                 exit 0
             fi
             echo "❌ Nenhuma VM do FIAP LAB está em execução. Use 1) Ligar VM."
             exit 1
+        fi
+
+        # No modo automatico (boot do menu) nao sobrescrever a credencial de
+        # quem ja tem instance profile: o ~/.aws/credentials vem ANTES do
+        # IMDS na cadeia do SDK, entao copiar aqui sombrearia o perfil e a
+        # VM voltaria a rodar com token que expira -- sem sintoma nenhum,
+        # porque o STS passa de qualquer jeito e a mensagem diria "validado".
+        #
+        # Na chamada manual (opcao 4) a copia acontece de todo modo: ali ela
+        # e o fallback pedido, e o aviso abaixo deixa a troca explicita.
+        IPS=()
+        PULADAS=0
+        for PAR in "${PARES[@]}"; do
+
+            IP="${PAR%%$'\t'*}"
+            PERFIL="${PAR##*$'\t'}"
+
+            if [ "$PERFIL" != "-" ]; then
+                if [ "$MODE" = "auto" ]; then
+                    echo "   ↷ $IP: usa $PERFIL pelo IMDS; credencial estática dispensada."
+                    PULADAS=$((PULADAS + 1))
+                    continue
+                fi
+                echo "   ⚠️  $IP: tem $PERFIL — a credencial estática vai se sobrepor ao IMDS."
+            fi
+
+            IPS+=("$IP")
+        done
+
+        if [ "${#IPS[@]}" -eq 0 ]; then
+            echo "✅ Nada a fazer: $PULADAS VM(s) com instance profile."
+            exit 0
         fi
 
         if [ "${#IPS[@]}" -gt 1 ]; then
