@@ -120,6 +120,5 @@ fi
 # ------------------------------------------------------------
 
 if [ "${#VMS[@]}" -gt 0 ]; then
-    echo ">> Atualizando credenciais da VM..."
-    refresh_vm_credentials auto
+    refresh_vm_credentials auto   # so imprime se algo mudou
 fi

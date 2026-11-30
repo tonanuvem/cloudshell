@@ -253,9 +253,8 @@ fi
 reset_known_hosts
 
 # No boot, ja mantem as credenciais da VM atualizadas (best-effort, sem
-# prompt: se a sessao expirou ou a VM esta parada, apenas ignora).
-echo ""
-echo ">> Atualizando credenciais da VM..."
+# prompt: se a sessao expirou ou a VM esta parada, apenas ignora). So
+# imprime quando algo muda -- VM que ja usa a LabRole fica em silencio.
 refresh_vm_credentials auto
 
 # Endereco do VS Code Tunnel de cada VM, para o cabecalho (best-effort).

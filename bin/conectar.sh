@@ -145,9 +145,11 @@ fi
 # perfil se faltar) e so copia o arquivo estatico sem ela -- a mesma
 # regra do refresh (ver _push_creds_to_vm). Uma falha aqui nao impede
 # de entrar na VM.
-echo ">> Credenciais AWS da VM..."
-FIAPLAB_SSH_USER="$SSH_USER" _push_creds_to_vm "$IP" \
-    || echo "   (seguindo para o SSH mesmo assim)"
-echo ""
+# Silencioso quando a VM ja usa a role e nada muda.
+_CRED_HDR=">> Credenciais AWS da VM..."
+_CRED_QUIETO=1
+FIAPLAB_SSH_USER="$SSH_USER" _push_creds_to_vm "$IP"
+[ $? -eq 1 ] && echo "   (seguindo para o SSH mesmo assim)"
+[ "$_CRED_HDR_FEITO" = 1 ] && echo ""
 
 ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP"

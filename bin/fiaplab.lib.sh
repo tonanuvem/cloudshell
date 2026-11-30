@@ -1724,9 +1724,23 @@ _read_manual_credentials() {
 # FIAPLAB_INSTANCE_PROFILE="" desliga o anexo (passo 1).
 # ============================================================
 
+# Saida "so quando ha acao": no ./ip, no boot do menu e no conectar.sh
+# (_CRED_QUIETO=1) a VM que ja usa a role sem mudanca nao imprime nada,
+# e o cabecalho (_CRED_HDR) so sai antes da primeira linha impressa.
+_CRED_HDR=""
+_CRED_HDR_FEITO=0
+_cred_say() {
+    if [ -n "$_CRED_HDR" ] && [ "$_CRED_HDR_FEITO" != 1 ]; then
+        echo "$_CRED_HDR"
+        _CRED_HDR_FEITO=1
+    fi
+    echo "$@"
+}
+
 # Roda NA VM: espera a role aparecer no IMDS (logo apos o anexo leva
 # alguns segundos), tira o arquivo estatico do caminho e valida pelo
-# STS. Imprime "OK <role>", ou "SEMROLE"/"FALHOU" (e devolve o arquivo).
+# STS. Imprime "OK <role>" (+ " REMOVIDO" se havia arquivo), ou
+# "SEMROLE"/"FALHOU" (e devolve o arquivo).
 _VM_ROLE_SCRIPT='
 R=""
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
@@ -1739,7 +1753,8 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
 done
 [ -n "$R" ] || { echo SEMROLE; exit 0; }
 F="$HOME/.aws/credentials"
-[ -f "$F" ] && mv -f "$F" "$F.fiaplab-bak"
+X=""
+[ -f "$F" ] && { mv -f "$F" "$F.fiaplab-bak"; X=" REMOVIDO"; }
 if command -v aws >/dev/null 2>&1; then
     A=$(aws sts get-caller-identity --region us-east-1 --query Arn --output text 2>/dev/null)
     case "$A" in
@@ -1749,21 +1764,22 @@ if command -v aws >/dev/null 2>&1; then
     esac
 fi
 rm -f "$F.fiaplab-bak"
-echo "OK $R"
+echo "OK $R$X"
 '
 
 # Deixa UMA VM com credencial AWS valida: a role pelo instance profile
 # ou, sem ela, o arquivo estatico. PERFIL e ID (de *_ip_profile*) sao
 # opcionais: sem eles, procura a instancia pelo IP. A copia espera o
 # ambiente apontando para o arquivo estatico (o subshell do refresh).
-# Imprime status e retorna 0 (ok) / 1 (falha).
+# Imprime status e retorna 0 (ok), 3 (ok, nada mudou: ja estava na
+# role) ou 1 (falha). Com _CRED_QUIETO=1 o caso 3 nao imprime nada.
 _push_creds_to_vm() {
 
     local IP="$1" PERFIL="${2:-}" ID="${3:-}"
     local KEY="$ENV_DIR/labsuser.pem"
     local SSH_OPTS=(-o LogLevel=error -o StrictHostKeyChecking=no \
                     -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -i "$KEY")
-    local U SSH_USER="" REMOTE_HOME R LINHA
+    local U SSH_USER="" REMOTE_HOME R LINHA ANEXOU=0
     local ANEXAR="${FIAPLAB_INSTANCE_PROFILE-LabInstanceProfile}"
 
     if [ -z "$PERFIL" ]; then
@@ -1780,7 +1796,7 @@ _push_creds_to_vm() {
         fi
     done
     if [ -z "$SSH_USER" ]; then
-        echo "   ❌ $IP: não foi possível conectar por SSH."
+        _cred_say "   ❌ $IP: não foi possível conectar por SSH."
         return 1
     fi
     REMOTE_HOME="/home/$SSH_USER"
@@ -1789,8 +1805,9 @@ _push_creds_to_vm() {
     if [ "$PERFIL" = "-" ] && [ -n "$ANEXAR" ] && [ -n "$ID" ] && [ "$ID" != "None" ]; then
         if aws ec2 associate-iam-instance-profile --instance-id "$ID" \
                --iam-instance-profile "Name=$ANEXAR" >/dev/null 2>&1; then
-            echo "   🔗 $IP: $ANEXAR anexado à VM."
+            _cred_say "   🔗 $IP: $ANEXAR anexado à VM."
             PERFIL="$ANEXAR"
+            ANEXOU=1
         fi
     fi
 
@@ -1799,19 +1816,26 @@ _push_creds_to_vm() {
         R="$(ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" 'bash -s' <<<"$_VM_ROLE_SCRIPT" 2>/dev/null | tail -1)"
         case "$R" in
             "OK "*)
-                echo "   ✅ $IP ($SSH_USER): usa a ${R#OK } do instance profile (renova sozinha)."
+                set -- $R
+                if [ "${3:-}" = "REMOVIDO" ]; then
+                    _cred_say "   ✅ $IP ($SSH_USER): credencial temporária removida; passa a usar a $2 do instance profile (renova sozinha)."
+                elif [ "$ANEXOU" = 1 ] || [ "${_CRED_QUIETO:-0}" != 1 ]; then
+                    _cred_say "   ✅ $IP ($SSH_USER): usa a $2 do instance profile (renova sozinha)."
+                fi
+                # Ja estava na role e nada mudou: 3 = ok, sem acao.
+                [ "${3:-}" = "REMOVIDO" ] || [ "$ANEXOU" = 1 ] || return 3
                 return 0
                 ;;
         esac
-        echo "   ⚠️ $IP: o instance profile não respondeu; usando a credencial temporária."
+        _cred_say "   ⚠️ $IP: o instance profile não respondeu; usando a credencial temporária."
     fi
 
     # 3. Sem role: copia o arquivo estatico, como antes.
     ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "mkdir -p $REMOTE_HOME/.aws" 2>/dev/null || {
-        echo "   ❌ $IP: falha ao preparar a VM."; return 1; }
+        _cred_say "   ❌ $IP: falha ao preparar a VM."; return 1; }
     scp -q "${SSH_OPTS[@]}" "$CRED_DIR/credentials" \
         "$SSH_USER@$IP:$REMOTE_HOME/.aws/credentials" 2>/dev/null || {
-        echo "   ❌ $IP: falha ao copiar credenciais."; return 1; }
+        _cred_say "   ❌ $IP: falha ao copiar credenciais."; return 1; }
     [ -f "$CRED_DIR/config" ] && scp -q "${SSH_OPTS[@]}" "$CRED_DIR/config" \
         "$SSH_USER@$IP:$REMOTE_HOME/.aws/config" 2>/dev/null
     ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "chmod 600 $REMOTE_HOME/.aws/credentials" 2>/dev/null
@@ -1819,13 +1843,13 @@ _push_creds_to_vm() {
     # Valida na VM so se a AWS CLI existir (o Terraform le o arquivo direto).
     if ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "command -v aws >/dev/null 2>&1"; then
         if ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "aws sts get-caller-identity >/dev/null 2>&1"; then
-            echo "   ✅ $IP ($SSH_USER): credencial temporária copiada e validada (expira com a sessão do lab)."
+            _cred_say "   ✅ $IP ($SSH_USER): credencial temporária copiada e validada (expira com a sessão do lab)."
         else
-            echo "   ⚠️ $IP ($SSH_USER): copiado, mas o STS falhou."
+            _cred_say "   ⚠️ $IP ($SSH_USER): copiado, mas o STS falhou."
             return 1
         fi
     else
-        echo "   ✅ $IP ($SSH_USER): copiado (sem AWS CLI; Terraform usa o arquivo)."
+        _cred_say "   ✅ $IP ($SSH_USER): copiado (sem AWS CLI; Terraform usa o arquivo)."
     fi
     return 0
 }
@@ -1844,7 +1868,8 @@ refresh_vm_credentials() {
     # 2. Valida o ARQUIVO que sera enviado (forcando o uso dele).
     if ! _cred_file_valida "$CRED_DIR/credentials"; then
         if [ "$MODE" = "auto" ]; then
-            echo "ℹ️ Sessão AWS expirada — use a opção 4 para atualizar as credenciais."
+            _CRED_HDR=">> Atualizando credenciais da VM..."
+            _cred_say "ℹ️ Sessão AWS expirada — use a opção 4 para atualizar as credenciais."
             return 1
         fi
         echo ""
@@ -1876,13 +1901,16 @@ refresh_vm_credentials() {
         [ -f "$CRED_DIR/config" ] && export AWS_CONFIG_FILE="$CRED_DIR/config"
         unset AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN
 
+        # No modo auto (./ip, boot do menu) so aparece o que mudou.
+        if [ "$MODE" = "auto" ]; then
+            _CRED_HDR=">> Atualizando credenciais da VM..."
+            _CRED_QUIETO=1
+        fi
+
         mapfile -t PARES < <(fiaplab_running_ip_profile)
 
         if [ "${#PARES[@]}" -eq 0 ]; then
-            if [ "$MODE" = "auto" ]; then
-                echo "ℹ️ Nenhuma VM em execução — credenciais não atualizadas."
-                exit 0
-            fi
+            [ "$MODE" = "auto" ] && exit 0
             echo "❌ Nenhuma VM do FIAP LAB está em execução. Use 1) Ligar VM."
             exit 1
         fi
@@ -1893,14 +1921,22 @@ refresh_vm_credentials() {
         FAILC=0
         for PAR in "${PARES[@]}"; do
             IFS=$'\t' read -r IP PERFIL ID <<<"$PAR"
-            if _push_creds_to_vm "$IP" "${PERFIL:--}" "$ID"; then
-                OKC=$((OKC + 1))
-            else
-                FAILC=$((FAILC + 1))
-            fi
+            _push_creds_to_vm "$IP" "${PERFIL:--}" "$ID"
+            case $? in
+                0) OKC=$((OKC + 1)) ;;
+                3) ;;
+                *) FAILC=$((FAILC + 1)) ;;
+            esac
         done
 
-        if [ "$FAILC" -eq 0 ]; then
+        # Nenhuma VM mudou (todas ja na role): nada a dizer no modo auto.
+        if [ "$MODE" = "auto" ] && [ "$_CRED_HDR_FEITO" != 1 ]; then
+            exit 0
+        fi
+
+        if [ "$FAILC" -eq 0 ] && [ "$OKC" -eq 0 ]; then
+            echo "✅ Todas as VMs já usam a LabRole do instance profile."
+        elif [ "$FAILC" -eq 0 ]; then
             echo "✅ Credenciais atualizadas em $OKC VM(s)."
         else
             echo "⚠️ Atualizado em $OKC VM(s); falhou em $FAILC."
