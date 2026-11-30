@@ -141,22 +141,13 @@ if [ -z "$SSH_USER" ]; then
     exit 1
 fi
 
-REMOTE_HOME="/home/$SSH_USER"
-
-ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "mkdir -p $REMOTE_HOME/.aws" || {
-    echo "❌ Não foi possível preparar a VM."
-    exit 1
-}
-
-scp -q "${SSH_OPTS[@]}" "$CREDENTIALS" "$SSH_USER@$IP:$REMOTE_HOME/.aws/credentials" || {
-    echo "❌ Erro ao copiar credenciais."
-    exit 1
-}
-
-if [ -f "$CRED_DIR/config" ]; then
-    scp -q "${SSH_OPTS[@]}" "$CRED_DIR/config" "$SSH_USER@$IP:$REMOTE_HOME/.aws/config"
-fi
-
-ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "chmod 600 $REMOTE_HOME/.aws/credentials"
+# Credencial AWS na VM: prefere a role do instance profile (anexando o
+# perfil se faltar) e so copia o arquivo estatico sem ela -- a mesma
+# regra do refresh (ver _push_creds_to_vm). Uma falha aqui nao impede
+# de entrar na VM.
+echo ">> Credenciais AWS da VM..."
+FIAPLAB_SSH_USER="$SSH_USER" _push_creds_to_vm "$IP" \
+    || echo "   (seguindo para o SSH mesmo assim)"
+echo ""
 
 ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP"

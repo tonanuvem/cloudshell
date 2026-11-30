@@ -1196,24 +1196,37 @@ fiaplab_running_ip() {
     fiaplab_running_ips | head -1
 }
 
-# "ip<TAB>perfil" de cada VM do fiaplab em execucao.
+# "ip<TAB>perfil<TAB>instance-id" de cada VM do fiaplab em execucao.
 #
 # O perfil e o nome final do ARN do IamInstanceProfile
 # ("LabInstanceProfile"), ou "-" quando nao ha perfil anexado. Serve
-# para o refresh automatico saber em quais VMs a credencial estatica
-# ainda e necessaria: lido da AWS, sem SSH nem consulta ao IMDS.
+# para o refresh saber em quais VMs a credencial estatica ainda e
+# necessaria e em quais anexar o perfil: lido da AWS, sem SSH.
+_ip_profile_awk='$1 != "" && $1 != "None" {
+        perfil = $2
+        if (perfil == "" || perfil == "None") perfil = "-"
+        else sub(/.*\//, "", perfil)
+        print $1 "\t" perfil "\t" $3
+    }'
+
 fiaplab_running_ip_profile() {
     aws ec2 describe-instances \
         --filters "Name=tag:Name,Values=${FIAPLAB_NAME_FILTER}" \
                   "Name=instance-state-name,Values=running" \
-        --query 'Reservations[].Instances[].[PublicIpAddress,IamInstanceProfile.Arn]' \
+        --query 'Reservations[].Instances[].[PublicIpAddress,IamInstanceProfile.Arn,InstanceId]' \
         --output text 2>/dev/null |
-    awk -F'\t' '$1 != "" && $1 != "None" {
-        perfil = $2
-        if (perfil == "" || perfil == "None") perfil = "-"
-        else sub(/.*\//, "", perfil)
-        print $1 "\t" perfil
-    }'
+    awk -F'\t' "$_ip_profile_awk"
+}
+
+# O mesmo, para UMA instancia achada pelo IP publico (qualquer projeto:
+# o conectar.sh tambem entra nos nos do cluster, que nao sao fiaplab-*).
+ip_profile_by_ip() {
+    aws ec2 describe-instances \
+        --filters "Name=ip-address,Values=$1" \
+                  "Name=instance-state-name,Values=running" \
+        --query 'Reservations[].Instances[].[PublicIpAddress,IamInstanceProfile.Arn,InstanceId]' \
+        --output text 2>/dev/null |
+    awk -F'\t' "$_ip_profile_awk" | head -1
 }
 
 # "nome<TAB>ip" de cada VM do fiaplab em execucao, ordenado por nome
@@ -1694,28 +1707,71 @@ _read_manual_credentials() {
 # colar as credenciais manualmente (AWS Academy). So envia depois de
 # validar, e valida tambem DENTRO da VM ao final.
 #
-# refresh_vm_credentials auto   (boot do menu)
-#     best-effort e sem prompt. PULA as VMs que ja tem instance profile:
-#     para elas a credencial estatica e um retrocesso, nao um servico --
-#     o arquivo sombrearia o IMDS e devolveria o token que expira.
+# PREFERE O INSTANCE PROFILE. O ~/.aws/credentials vem ANTES do IMDS
+# na cadeia do SDK: um arquivo com chave ali sombreia a LabRole, e
+# quando o token vence da ExpiredToken sem cair na role -- e o STS
+# passa ate la, entao a copia parecia "validada". Por isso, em cada VM
+# (boot do menu, ./ip, opcao 4 e conectar.sh):
 #
-# refresh_vm_credentials        (opcao 4 do menu)
-#     o fallback explicito. Copia em todas as VMs em execucao, inclusive
-#     nas que tem perfil, e avisa quando a copia vai se sobrepor ao IMDS.
-#     Existe para o caso em que o perfil nao basta ou nao esta anexado --
-#     ficar sem acesso e pior que ter acesso que expira.
+#   1. sem perfil anexado  -> anexa o LabInstanceProfile (a credencial
+#      do Academy pode; medido em 30/11 numa VM criada sem perfil);
+#   2. com perfil          -> espera a role no IMDS, tira o arquivo do
+#      caminho e confere que o Arn e da role. A credencial da role se
+#      renova sozinha;
+#   3. se 1 ou 2 falharem  -> copia o arquivo como antes: ficar sem
+#      acesso e pior que ter acesso que expira.
+#
+# FIAPLAB_INSTANCE_PROFILE="" desliga o anexo (passo 1).
 # ============================================================
 
-# Envia as credenciais para UMA VM e valida. Espera que o ambiente ja
-# aponte para o arquivo estatico (e chamado dentro do subshell abaixo).
-# Imprime status por VM e retorna 0 (ok) / 1 (falha).
+# Roda NA VM: espera a role aparecer no IMDS (logo apos o anexo leva
+# alguns segundos), tira o arquivo estatico do caminho e valida pelo
+# STS. Imprime "OK <role>", ou "SEMROLE"/"FALHOU" (e devolve o arquivo).
+_VM_ROLE_SCRIPT='
+R=""
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    T=$(curl -s -m 3 -X PUT http://169.254.169.254/latest/api/token \
+        -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null)
+    R=$(curl -s -m 3 -f -H "X-aws-ec2-metadata-token: $T" \
+        http://169.254.169.254/latest/meta-data/iam/security-credentials/ 2>/dev/null)
+    [ -n "$R" ] && break
+    sleep 2
+done
+[ -n "$R" ] || { echo SEMROLE; exit 0; }
+F="$HOME/.aws/credentials"
+[ -f "$F" ] && mv -f "$F" "$F.fiaplab-bak"
+if command -v aws >/dev/null 2>&1; then
+    A=$(aws sts get-caller-identity --region us-east-1 --query Arn --output text 2>/dev/null)
+    case "$A" in
+        *":assumed-role/$R/"*) ;;
+        *) [ -f "$F.fiaplab-bak" ] && mv -f "$F.fiaplab-bak" "$F"
+           echo "FALHOU"; exit 0 ;;
+    esac
+fi
+rm -f "$F.fiaplab-bak"
+echo "OK $R"
+'
+
+# Deixa UMA VM com credencial AWS valida: a role pelo instance profile
+# ou, sem ela, o arquivo estatico. PERFIL e ID (de *_ip_profile*) sao
+# opcionais: sem eles, procura a instancia pelo IP. A copia espera o
+# ambiente apontando para o arquivo estatico (o subshell do refresh).
+# Imprime status e retorna 0 (ok) / 1 (falha).
 _push_creds_to_vm() {
 
-    local IP="$1"
+    local IP="$1" PERFIL="${2:-}" ID="${3:-}"
     local KEY="$ENV_DIR/labsuser.pem"
     local SSH_OPTS=(-o LogLevel=error -o StrictHostKeyChecking=no \
                     -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -i "$KEY")
-    local U SSH_USER="" REMOTE_HOME
+    local U SSH_USER="" REMOTE_HOME R LINHA
+    local ANEXAR="${FIAPLAB_INSTANCE_PROFILE-LabInstanceProfile}"
+
+    if [ -z "$PERFIL" ]; then
+        LINHA="$(ip_profile_by_ip "$IP")"
+        PERFIL="$(printf '%s' "$LINHA" | cut -f2)"
+        ID="$(printf '%s' "$LINHA" | cut -f3)"
+        [ -n "$PERFIL" ] || PERFIL="-"
+    fi
 
     for U in ${FIAPLAB_SSH_USER:-} ubuntu ec2-user; do
         if ssh -o BatchMode=yes "${SSH_OPTS[@]}" "$U@$IP" true 2>/dev/null; then
@@ -1729,6 +1785,28 @@ _push_creds_to_vm() {
     fi
     REMOTE_HOME="/home/$SSH_USER"
 
+    # 1. Sem perfil: anexa (nao recria a VM nem a reinicia).
+    if [ "$PERFIL" = "-" ] && [ -n "$ANEXAR" ] && [ -n "$ID" ] && [ "$ID" != "None" ]; then
+        if aws ec2 associate-iam-instance-profile --instance-id "$ID" \
+               --iam-instance-profile "Name=$ANEXAR" >/dev/null 2>&1; then
+            echo "   🔗 $IP: $ANEXAR anexado à VM."
+            PERFIL="$ANEXAR"
+        fi
+    fi
+
+    # 2. Com perfil: usa a role e tira o arquivo estatico do caminho.
+    if [ "$PERFIL" != "-" ]; then
+        R="$(ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" 'bash -s' <<<"$_VM_ROLE_SCRIPT" 2>/dev/null | tail -1)"
+        case "$R" in
+            "OK "*)
+                echo "   ✅ $IP ($SSH_USER): usa a ${R#OK } do instance profile (renova sozinha)."
+                return 0
+                ;;
+        esac
+        echo "   ⚠️ $IP: o instance profile não respondeu; usando a credencial temporária."
+    fi
+
+    # 3. Sem role: copia o arquivo estatico, como antes.
     ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "mkdir -p $REMOTE_HOME/.aws" 2>/dev/null || {
         echo "   ❌ $IP: falha ao preparar a VM."; return 1; }
     scp -q "${SSH_OPTS[@]}" "$CRED_DIR/credentials" \
@@ -1741,7 +1819,7 @@ _push_creds_to_vm() {
     # Valida na VM so se a AWS CLI existir (o Terraform le o arquivo direto).
     if ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "command -v aws >/dev/null 2>&1"; then
         if ssh "${SSH_OPTS[@]}" "$SSH_USER@$IP" "aws sts get-caller-identity >/dev/null 2>&1"; then
-            echo "   ✅ $IP ($SSH_USER): atualizado e validado."
+            echo "   ✅ $IP ($SSH_USER): credencial temporária copiada e validada (expira com a sessão do lab)."
         else
             echo "   ⚠️ $IP ($SSH_USER): copiado, mas o STS falhou."
             return 1
@@ -1809,48 +1887,13 @@ refresh_vm_credentials() {
             exit 1
         fi
 
-        # No modo automatico (boot do menu) nao sobrescrever a credencial de
-        # quem ja tem instance profile: o ~/.aws/credentials vem ANTES do
-        # IMDS na cadeia do SDK, entao copiar aqui sombrearia o perfil e a
-        # VM voltaria a rodar com token que expira -- sem sintoma nenhum,
-        # porque o STS passa de qualquer jeito e a mensagem diria "validado".
-        #
-        # Na chamada manual (opcao 4) a copia acontece de todo modo: ali ela
-        # e o fallback pedido, e o aviso abaixo deixa a troca explicita.
-        IPS=()
-        PULADAS=0
-        for PAR in "${PARES[@]}"; do
-
-            IP="${PAR%%$'\t'*}"
-            PERFIL="${PAR##*$'\t'}"
-
-            if [ "$PERFIL" != "-" ]; then
-                if [ "$MODE" = "auto" ]; then
-                    echo "   ↷ $IP: usa $PERFIL pelo IMDS; credencial estática dispensada."
-                    PULADAS=$((PULADAS + 1))
-                    continue
-                fi
-                echo "   ⚠️  $IP: tem $PERFIL — a credencial estática vai se sobrepor ao IMDS."
-            fi
-
-            IPS+=("$IP")
-        done
-
-        if [ "${#IPS[@]}" -eq 0 ]; then
-            echo "✅ Nada a fazer: $PULADAS VM(s) com instance profile."
-            exit 0
-        fi
-
-        if [ "${#IPS[@]}" -gt 1 ]; then
-            echo ">> Atualizando credenciais em ${#IPS[@]} VMs..."
-        else
-            echo ">> Atualizando credenciais na VM..."
-        fi
-
+        # Cada VM: role do instance profile (anexando se faltar) ou, sem
+        # ela, a copia do arquivo -- ver _push_creds_to_vm.
         OKC=0
         FAILC=0
-        for IP in "${IPS[@]}"; do
-            if _push_creds_to_vm "$IP"; then
+        for PAR in "${PARES[@]}"; do
+            IFS=$'\t' read -r IP PERFIL ID <<<"$PAR"
+            if _push_creds_to_vm "$IP" "${PERFIL:--}" "$ID"; then
                 OKC=$((OKC + 1))
             else
                 FAILC=$((FAILC + 1))
