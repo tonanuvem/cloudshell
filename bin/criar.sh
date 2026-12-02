@@ -46,6 +46,38 @@ fi
 
 TFSTATE_KEY="$(tf_state_key "$PROJECT" "$SUFIXO")"
 
+# ------------------------------------------------------------
+# GUARDA DA QUANTIDADE
+#
+# "quantidade" tem default 1 no variable.tf do projeto, e o apply
+# honra o default quando ninguem passa a variavel. Ou seja, um lote
+# com 5 VMs criado pelo criar-varias.sh (que por padrao NAO usa
+# sufixo, entao mora no state padrao) voltava para 1 VM -- destruindo
+# 4 -- quando alguem rodava este script sem TF_VAR_quantidade. E o
+# init.sh faz exatamente isso: "criar.sh ubuntu-vm", seco, que o
+# aluno roda de novo ao reabrir a sessao "para consertar".
+#
+# Entao, sem a variavel, a quantidade passa a ser a que o lote JA
+# tem: o apply preserva o tamanho em vez de encolher. Em lote novo
+# (sem state) nao ha o que ler e o default 1 continua valendo, que e
+# o certo para o init.sh criar a primeira VM.
+#
+# Quem quer mudar o tamanho continua passando a variavel
+# explicitamente (criar-varias.sh, quantidade-lote.sh).
+# ------------------------------------------------------------
+
+if [ -z "$TF_VAR_quantidade" ]; then
+
+    QTD_ATUAL="$(tf_batch_size "$PROJECT" "$SUFIXO" 2>/dev/null)"
+
+    if [[ "$QTD_ATUAL" =~ ^[0-9]+$ ]] && [ "$QTD_ATUAL" -gt 1 ]; then
+        export TF_VAR_quantidade="$QTD_ATUAL"
+        echo ""
+        echo "ℹ️ O lote ${SUFIXO:-(padrão)} já tem $QTD_ATUAL VMs; mantendo esse tamanho."
+        echo "   (para mudar: menu 5 → T, ou TF_VAR_quantidade=N $0 ...)"
+    fi
+fi
+
 echo ""
 echo "========================================"
 echo " CRIAR INFRAESTRUTURA"

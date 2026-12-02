@@ -81,6 +81,23 @@ destruir_ou_refazer() {
     echo " D) Destruir      - remove a VM e a infraestrutura (não recria)"
     echo " R) Refazer       - destrói e recria o ambiente do zero"
     echo " V) Refazer 1 VM  - recria só uma VM do lote (as outras ficam)"
+
+    # T so aparece para quem tem mais de uma VM: com uma so, crescer e
+    # trabalho do criar-varias.sh e reduzir a 0 o Terraform proibe
+    # (validation quantidade >= 1), entao a opcao nao teria uso.
+    #
+    # O sinal vem do nome das VMs (fiaplab-<n>-<lote>), uma chamada ao
+    # entrar aqui -- nao a cada volta do menu. P nao e condicional:
+    # trocar o porte faz sentido com uma VM so.
+    local TOTAL_VMS
+    TOTAL_VMS=$(fiaplab_instances | grep -c . 2>/dev/null)
+    [[ "$TOTAL_VMS" =~ ^[0-9]+$ ]] || TOTAL_VMS=0
+
+    if [ "$TOTAL_VMS" -gt 1 ]; then
+        echo " T) Quantidade    - acrescenta ou remove VMs do lote"
+    fi
+
+    echo " P) Porte das VMs - troca o tipo da instância (todas do lote)"
     echo " L) Limpeza geral - ⚠️ remove TODOS os recursos do lab na conta"
     echo " C) Cancelar"
     echo ""
@@ -88,7 +105,11 @@ destruir_ou_refazer() {
     local OP CONFIRMA RC LOTE QTD_LOTE
     local -a LOTES_D=()
 
-    read -rp "Escolha [D/R/V/L/C]: " OP
+    if [ "$TOTAL_VMS" -gt 1 ]; then
+        read -rp "Escolha [D/R/V/T/P/L/C]: " OP
+    else
+        read -rp "Escolha [D/R/V/P/L/C]: " OP
+    fi
 
     case "$OP" in
 
@@ -178,6 +199,29 @@ destruir_ou_refazer() {
             # O refazer-vm.sh escolhe lote e VM, recria e reconfigura
             # apenas ela -- as outras VMs do lote nem reiniciam.
             "$BIN_DIR/refazer-vm.sh" "$CURRENT_PROJECT"
+            return $?
+            ;;
+
+        [Tt])
+            # Escondida com uma VM so (ver o TOTAL_VMS acima); se o
+            # aluno digitar T de qualquer forma, avisa em vez de rodar.
+            if [ "$TOTAL_VMS" -le 1 ]; then
+                echo ""
+                echo "Há só uma VM no ambiente: nada a redimensionar."
+                echo "Para criar mais, use:  bin/criar-varias.sh"
+                return 0
+            fi
+
+            "$BIN_DIR/quantidade-lote.sh" "$CURRENT_PROJECT"
+            return $?
+            ;;
+
+        [Pp])
+            # Troca o instance_type de TODAS as VMs do lote: e uma
+            # variavel unica do count. Para-liga cada VM (disco
+            # preservado, IP novo) e testa antes se a conta do Academy
+            # permite o tipo pedido.
+            "$BIN_DIR/porte-lote.sh" "$CURRENT_PROJECT"
             return $?
             ;;
 

@@ -113,8 +113,17 @@ echo " Recurso : $ALVO"
 echo "----------------------------------------"
 echo ""
 echo "Esta VM será DESTRUÍDA e recriada do zero (disco novo,"
-echo "IP público novo). As outras $((QTD - 1)) VM(s) do lote, a VPC e o"
-echo "security group não são tocados."
+echo "IP público novo)."
+
+# No lote de uma VM so (o do init.sh) nao ha "outras" -- dizer
+# "as outras 0 VM(s)" soa como erro.
+if [ "$QTD" -gt 1 ]; then
+    echo "As outras $((QTD - 1)) VM(s) do lote, a VPC e o security group"
+    echo "não são tocados."
+else
+    echo "A VPC, a subnet e o security group não são tocados -- é o que"
+    echo "torna isto mais rápido que R) Refazer."
+fi
 echo ""
 echo "Tudo que estiver só dentro desta VM será perdido."
 echo ""

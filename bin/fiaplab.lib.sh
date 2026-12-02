@@ -1561,6 +1561,17 @@ tf_pick_instance() {
         return 1
     fi
 
+    # Uma instancia so: nada a escolher. Mesma regra do vm_pick e do
+    # tf_pick_batch -- perguntar "[1-1]" e atrito, e no lote de uma VM
+    # (o do init.sh) esse e o caminho normal do "Refazer 1 VM".
+    if [ "${#ADDRS[@]}" -eq 1 ]; then
+        TF_PICK_ADDRESS="${ADDRS[0]}"
+        TF_PICK_NAME="${NAMES[0]}"
+        TF_PICK_IP="${IPS[0]}"
+        TF_PICK_INDEX="${IDXS[0]}"
+        return 0
+    fi
+
     {
         echo ""
         echo "VMs deste lote (${#ADDRS[@]}):"
@@ -1592,6 +1603,164 @@ tf_pick_instance() {
     esac
 
     return 1
+}
+
+
+# ============================================================
+# lote_prepara : deixa o Terraform pronto para operar NUM lote
+#
+# Faz o init no state do lote e exporta as variaveis que todo apply
+# de lote precisa, porque esquecer uma delas estraga o lote inteiro:
+#
+#   TF_VAR_ec2_name    sem ela o apply usa o default ("aluno") e
+#                      RENOMEIA as VMs do lote de carona
+#   TF_VAR_quantidade   sem ela o apply usa o default (1) e DESTROI
+#                      as outras VMs do lote
+#
+# Define LOTE_QTD com quantas instancias o state tem hoje.
+# Retorna 1 quando o init falha ou o state esta vazio.
+#
+# Usado pelos comandos que mexem em um lote existente (porte,
+# quantidade, refazer uma VM).
+# ============================================================
+
+LOTE_QTD=""
+
+lote_prepara() {
+
+    local PROJECT="$1" SUFIXO="$2"
+
+    LOTE_QTD=""
+
+    if ! tf_init "$PROJECT" "$SUFIXO" >/dev/null 2>&1; then
+        echo ""
+        echo "❌ Terraform init falhou; repetindo sem silenciar:" >&2
+        echo ""
+        tf_init "$PROJECT" "$SUFIXO" || return 1
+    fi
+
+    if [ -n "$SUFIXO" ]; then
+        export TF_VAR_ec2_name="$SUFIXO"
+    else
+        unset TF_VAR_ec2_name
+    fi
+
+    LOTE_QTD=$(tf_instance_ids "$PROJECT" | grep -v '^[[:space:]]*$' | wc -l)
+
+    [[ "$LOTE_QTD" =~ ^[0-9]+$ ]] || { LOTE_QTD=""; return 1; }
+
+    if [ "$LOTE_QTD" -lt 1 ]; then
+        echo "❌ O state do lote ${SUFIXO:-(padrão)} não tem nenhuma instância." >&2
+        LOTE_QTD=""
+        return 1
+    fi
+
+    export TF_VAR_quantidade="$LOTE_QTD"
+
+    return 0
+}
+
+
+# ============================================================
+# lote_restaura_padrao : devolve o .terraform ao lote padrao
+#
+# tf_init usa -reconfigure e troca o state key DA PASTA do projeto.
+# Sem isto, as opcoes do menu que usam tf_ensure_init (ligar,
+# suspender, conectar, ip) passariam a enxergar o ultimo lote
+# operado. Chamar sempre antes de sair.
+# ============================================================
+
+lote_restaura_padrao() {
+    local PROJECT="$1"
+    tf_init "$PROJECT" "" >/dev/null 2>&1
+    return 0
+}
+
+
+# ============================================================
+# tf_lote_tipo : instance_type que o state do lote tem hoje
+#
+# Le do state, nao do variable.tf: o que vale e o que esta rodando.
+# ============================================================
+
+tf_lote_tipo() {
+
+    local PROJECT="$1"
+    local TF_DIR="$CONFIG_DIR/$PROJECT"
+
+    terraform -chdir="$TF_DIR" show -json 2>/dev/null |
+        jq -r '.. | objects | select(.type? == "aws_instance") |
+               .values.instance_type? // empty' 2>/dev/null |
+        head -1
+}
+
+
+# ============================================================
+# tf_lote_ami / tf_lote_subnet : insumos do dry-run de porte
+#
+# O "run-instances --dry-run" so responde de verdade com AMI e
+# subnet reais -- e e assim que se descobre, de graca, se a conta
+# do Academy libera um tipo de instancia fora da familia t2/t3.
+# ============================================================
+
+tf_lote_ami() {
+    terraform -chdir="$CONFIG_DIR/$1" show -json 2>/dev/null |
+        jq -r '.. | objects | select(.type? == "aws_instance") |
+               .values.ami? // empty' 2>/dev/null | head -1
+}
+
+tf_lote_subnet() {
+    terraform -chdir="$CONFIG_DIR/$1" show -json 2>/dev/null |
+        jq -r '.. | objects | select(.type? == "aws_instance") |
+               .values.subnet_id? // empty' 2>/dev/null | head -1
+}
+
+
+# ============================================================
+# ec2_tipo_permitido : o Academy libera este instance_type?
+#
+# A politica do sandbox normalmente so permite t2/t3; pedir um r5
+# volta UnauthorizedOperation no meio do apply, com o lote parado.
+# O dry-run descobre antes, sem criar nada e sem custo.
+#
+# Imprime o motivo e retorna:
+#   0 liberado        1 bloqueado pela politica
+#   2 indisponivel    3 resposta desconhecida (mostra a saida)
+# ============================================================
+
+ec2_tipo_permitido() {
+
+    local TIPO="$1" AMI="$2" SUBNET="$3" SAIDA
+
+    [ -n "$TIPO" ] && [ -n "$AMI" ] || return 3
+
+    local -a ARGS=(
+        ec2 run-instances --dry-run
+        --image-id "$AMI"
+        --instance-type "$TIPO"
+        --count 1
+    )
+
+    [ -n "$SUBNET" ] && ARGS+=(--subnet-id "$SUBNET")
+
+    SAIDA="$(aws "${ARGS[@]}" 2>&1)"
+
+    case "$SAIDA" in
+        *DryRunOperation*)
+            echo "   ✅ $TIPO é permitido nesta conta."
+            return 0 ;;
+        *UnauthorizedOperation*)
+            echo "   ❌ $TIPO é bloqueado pela política da conta (AWS Academy)."
+            echo "      O sandbox normalmente só libera as famílias t2 e t3."
+            return 1 ;;
+        *Unsupported*|*InvalidParameterValue*|*InsufficientInstanceCapacity*)
+            echo "   ❌ $TIPO não está disponível nesta região/zona."
+            return 2 ;;
+        *)
+            echo "   ⚠️ Resposta inesperada do dry-run:"
+            echo "$SAIDA" | sed 's/^/      /' | head -4
+            return 3 ;;
+    esac
 }
 
 
