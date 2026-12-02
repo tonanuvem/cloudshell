@@ -80,11 +80,18 @@ destruir_ou_refazer() {
     echo ""
     echo " D) Destruir      - remove a VM e a infraestrutura (não recria)"
     echo " R) Refazer       - destrói e recria o ambiente do zero"
-    echo " V) Refazer 1 VM  - recria só uma VM do lote (as outras ficam)"
-
-    # T so aparece para quem tem mais de uma VM: com uma so, crescer e
-    # trabalho do criar-varias.sh e reduzir a 0 o Terraform proibe
-    # (validation quantidade >= 1), entao a opcao nao teria uso.
+    # V e T so aparecem para quem tem mais de uma VM.
+    #
+    # T porque com uma VM nao tem uso: crescer e trabalho do
+    # criar-varias.sh e reduzir a 0 o Terraform proibe (validation
+    # quantidade >= 1).
+    #
+    # V por decisao de aula: para o aluno de uma VM so, o conserto
+    # bom e o R, que recria o ambiente INTEIRO (VPC, subnet, SG e VM)
+    # e nao deixa resto de erro anterior. O V conserta so a instancia
+    # e preserva a rede -- util quando ha outras VMs que nao devem ser
+    # derrubadas, inutil (e confuso) quando a VM e unica. Quem precisa
+    # dele fora do menu: bin/refazer-vm.sh.
     #
     # O sinal vem do nome das VMs (fiaplab-<n>-<lote>), uma chamada ao
     # entrar aqui -- nao a cada volta do menu. P nao e condicional:
@@ -94,6 +101,7 @@ destruir_ou_refazer() {
     [[ "$TOTAL_VMS" =~ ^[0-9]+$ ]] || TOTAL_VMS=0
 
     if [ "$TOTAL_VMS" -gt 1 ]; then
+        echo " V) Refazer 1 VM  - recria só uma VM do lote (as outras ficam)"
         echo " T) Quantidade    - acrescenta ou remove VMs do lote"
     fi
 
@@ -108,7 +116,7 @@ destruir_ou_refazer() {
     if [ "$TOTAL_VMS" -gt 1 ]; then
         read -rp "Escolha [D/R/V/T/P/L/C]: " OP
     else
-        read -rp "Escolha [D/R/V/P/L/C]: " OP
+        read -rp "Escolha [D/R/P/L/C]: " OP
     fi
 
     case "$OP" in
@@ -195,6 +203,18 @@ destruir_ou_refazer() {
             ;;
 
         [Vv])
+            # Escondida com uma VM so (ver o TOTAL_VMS acima); se o
+            # aluno digitar V de qualquer forma, manda para o R.
+            if [ "$TOTAL_VMS" -le 1 ]; then
+                echo ""
+                echo "Há só uma VM no ambiente."
+                echo ""
+                echo "Para consertá-la, use R) Refazer: recria o ambiente"
+                echo "inteiro do zero (VPC, subnet, security group e VM),"
+                echo "sem deixar resto de erro anterior."
+                return 0
+            fi
+
             # Cirurgico: terraform apply -replace numa instancia so.
             # O refazer-vm.sh escolhe lote e VM, recria e reconfigura
             # apenas ela -- as outras VMs do lote nem reiniciam.
