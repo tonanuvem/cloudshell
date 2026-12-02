@@ -93,9 +93,15 @@ destruir_ou_refazer() {
     # derrubadas, inutil (e confuso) quando a VM e unica. Quem precisa
     # dele fora do menu: bin/refazer-vm.sh.
     #
+    # P entra na mesma condicao, tambem por decisao de aula: quem muda
+    # o porte e o professor, e porte maior gasta mais credito do
+    # Academy por hora.
+    #
     # O sinal vem do nome das VMs (fiaplab-<n>-<lote>), uma chamada ao
-    # entrar aqui -- nao a cada volta do menu. P nao e condicional:
-    # trocar o porte faz sentido com uma VM so.
+    # entrar aqui -- nao a cada volta do menu. E "mais de uma VM", nao
+    # "mais de um lote", porque pelo caminho que economiza quota de
+    # VPC (varias VMs no lote padrao, sem sufixo) o professor tem um
+    # lote so -- contar lotes esconderia as opcoes dele.
     local TOTAL_VMS
     TOTAL_VMS=$(fiaplab_instances | grep -c . 2>/dev/null)
     [[ "$TOTAL_VMS" =~ ^[0-9]+$ ]] || TOTAL_VMS=0
@@ -103,9 +109,8 @@ destruir_ou_refazer() {
     if [ "$TOTAL_VMS" -gt 1 ]; then
         echo " V) Refazer 1 VM  - recria só uma VM do lote (as outras ficam)"
         echo " T) Quantidade    - acrescenta ou remove VMs do lote"
+        echo " P) Porte das VMs - troca o tipo da instância (todas do lote)"
     fi
-
-    echo " P) Porte das VMs - troca o tipo da instância (todas do lote)"
     echo " L) Limpeza geral - ⚠️ remove TODOS os recursos do lab na conta"
     echo " C) Cancelar"
     echo ""
@@ -116,7 +121,7 @@ destruir_ou_refazer() {
     if [ "$TOTAL_VMS" -gt 1 ]; then
         read -rp "Escolha [D/R/V/T/P/L/C]: " OP
     else
-        read -rp "Escolha [D/R/P/L/C]: " OP
+        read -rp "Escolha [D/R/L/C]: " OP
     fi
 
     case "$OP" in
@@ -237,6 +242,15 @@ destruir_ou_refazer() {
             ;;
 
         [Pp])
+            if [ "$TOTAL_VMS" -le 1 ]; then
+                echo ""
+                echo "Opção disponível a partir de duas VMs no ambiente."
+                echo ""
+                echo "O porte padrão do lab (t2.large) atende a VM única."
+                echo "Se precisar mudar mesmo assim:  bin/porte-lote.sh"
+                return 0
+            fi
+
             # Troca o instance_type de TODAS as VMs do lote: e uma
             # variavel unica do count. Para-liga cada VM (disco
             # preservado, IP novo) e testa antes se a conta do Academy
