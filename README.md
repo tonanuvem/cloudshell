@@ -27,6 +27,11 @@ e usa o VS Code oficial rodando na VM: arquivos, terminal e Docker.
   (ou `status`, `nome`, `desativar`).
 - O nome do túnel fica em `~/.fiap_vscode_nome` na VM. O menu guarda uma
   cópia em `~/.fiaplab` só para o cabeçalho.
+- O nome fica registrado na conta do GitHub. Antes de destruir, refazer
+  ou reduzir VMs (e na limpeza geral), o menu cancela esse registro em
+  cada VM ligada, e o nome pode ser reusado na VM nova. VM desligada não
+  dá para liberar: o nome fica preso por cerca de um dia, e a opção 7
+  sugere uma variação (`fiaplab-nomesobrenome2`) se o nome estiver em uso.
 
 ## Estrutura
 

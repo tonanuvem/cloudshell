@@ -1071,6 +1071,105 @@ vscode_sync_cache() {
     return 0
 }
 
+# ------------------------------------------------------------
+# Liberar o tunel antes de destruir a VM
+#
+# O nome do tunel fica registrado na conta do GitHub do aluno. Destruir
+# a VM sem cancelar esse registro deixa o nome preso por cerca de um dia,
+# e a VM recriada recebe "nome em uso". Por isso, antes do Terraform
+# destruir (destruir.sh, refazer-vm.sh, limpeza geral), cada VM ligada
+# para o servico e roda "code tunnel unregister".
+#
+# Silencioso quando a VM nao tem tunel. VM desligada ou sem resposta:
+# so avisa, e nao impede o destroy.
+# ------------------------------------------------------------
+
+VSCODE_REMOTE_LIBERAR='command -v code >/dev/null 2>&1 || exit 0
+N=$(tr -d "[:space:]" < ~/.fiap_vscode_nome 2>/dev/null)
+if [ -z "$N" ] && ! systemctl --user is-enabled code-tunnel.service >/dev/null 2>&1; then exit 0; fi
+code tunnel service uninstall >/dev/null 2>&1
+if code tunnel unregister >/dev/null 2>&1; then rm -f ~/.fiap_vscode_nome; echo "OK $N"; else echo "FALHOU $N"; fi'
+
+# vscode_liberar NOME IP : libera o tunel de UMA VM (IP vazio = desligada).
+vscode_liberar() {
+
+    local NAME="$1" IP="$2" KEY="$ENV_DIR/labsuser.pem" R N
+    N=$(vscode_cache_get "$NAME")
+
+    if [ -z "$IP" ] || [ "$IP" = "None" ] || [ ! -f "$KEY" ]; then
+        if [ -n "$N" ]; then
+            echo "   ⚠️ $NAME está desligada: o túnel $N não foi liberado e o nome"
+            echo "      fica reservado por cerca de um dia (na VM nova, o"
+            echo "      ~/fiaplab.sh opção 7 sugere outro)."
+            vscode_cache_set "$NAME" ""
+        fi
+        return 0
+    fi
+
+    R=$(ssh -o BatchMode=yes -o ConnectTimeout=8 -o LogLevel=error \
+            -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i "$KEY" "${FIAPLAB_SSH_USER:-ubuntu}@$IP" \
+            "$VSCODE_REMOTE_LIBERAR" 2>/dev/null </dev/null | tail -1)
+
+    case "$R" in
+        "OK "*)
+            echo "   🔓 $NAME: túnel ${R#OK } do vscode.dev liberado (o nome pode ser reusado)."
+            ;;
+        "FALHOU"*)
+            N="${R#FALHOU }"
+            echo "   ⚠️ $NAME: não consegui liberar o túnel ${N:-do vscode.dev}; o nome"
+            echo "      fica reservado por cerca de um dia."
+            ;;
+        "")
+            [ -n "$N" ] && echo "   ⚠️ $NAME não respondeu: o túnel $N pode ficar reservado por cerca de um dia."
+            ;;
+    esac
+    vscode_cache_set "$NAME" ""
+    return 0
+}
+
+# vscode_liberar_ids ID... : libera o tunel de cada instancia (ligada ou nao).
+vscode_liberar_ids() {
+
+    [ "$#" -gt 0 ] || return 0
+    local NAME IP
+
+    while IFS=$'\t' read -r NAME IP; do
+        [ -n "$NAME" ] || continue
+        vscode_liberar "$NAME" "$IP"
+    done < <(aws ec2 describe-instances --instance-ids "$@" \
+                --query 'Reservations[].Instances[].[Tags[?Key==`Name`]|[0].Value,PublicIpAddress]' \
+                --output text 2>/dev/null)
+    return 0
+}
+
+# vscode_liberar_nomes NOME... : idem, achando as VMs pelo nome (tag Name).
+vscode_liberar_nomes() {
+
+    [ "$#" -gt 0 ] || return 0
+    local IDS
+    IDS=$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=$(IFS=,; echo "$*")" \
+                      "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+            --query 'Reservations[].Instances[].InstanceId' --output text 2>/dev/null)
+    [ -n "$IDS" ] && [ "$IDS" != "None" ] || return 0
+    # shellcheck disable=SC2086
+    vscode_liberar_ids $IDS
+}
+
+# vscode_liberar_com_titulo CMD... : roda um dos vscode_liberar* e so
+# imprime (com titulo) se houve algo a dizer.
+vscode_liberar_com_titulo() {
+    local SAIDA
+    SAIDA="$("$@")"
+    if [ -n "$SAIDA" ]; then
+        echo ">> Liberando o túnel do vscode.dev..."
+        echo "$SAIDA"
+        echo ""
+    fi
+    return 0
+}
+
 # Linha do VS Code no cabecalho, logo abaixo do code-server.
 vscode_callout() {
 

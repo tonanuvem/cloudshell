@@ -66,7 +66,7 @@ if [ -n "$ATUAL" ]; then
     echo ""
     echo " ENTER) Conferir / reativar"
     echo " N)     Trocar o nome do túnel"
-    echo " D)     Desativar o túnel"
+    echo " D)     Desativar o túnel (libera o nome)"
     echo " C)     Cancelar"
     echo ""
     read -rp "Escolha [ENTER/N/D/C]: " OP

@@ -219,6 +219,11 @@ fi
 export TF_VAR_quantidade="$NOVO"
 
 echo ""
+# Reduzir destroi as ultimas VMs: libera antes o tunel do vscode.dev delas.
+if [ "$NOVO" -lt "$ATUAL" ]; then
+    vscode_liberar_com_titulo vscode_liberar_nomes "${SAEM[@]}"
+fi
+
 echo ">> Terraform apply (quantidade=$NOVO)..."
 echo ""
 

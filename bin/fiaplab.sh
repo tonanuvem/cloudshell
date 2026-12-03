@@ -277,6 +277,10 @@ destruir_ou_refazer() {
 
             aws_require || return 1
 
+            # Libera o nome do tunel do vscode.dev de cada VM ligada.
+            vscode_liberar_com_titulo vscode_liberar_nomes \
+                $(fiaplab_running_name_ip | cut -f1)
+
             deep_clean
             RC=$?
 

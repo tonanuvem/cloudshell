@@ -67,7 +67,12 @@ if [ "$RC" -ne 0 ]; then
     exit "$RC"
 fi
 
+# Antes de destruir, libera o nome do tunel do vscode.dev de cada VM
+# (senao fica preso na conta do GitHub por cerca de um dia).
+mapfile -t IDS_VM < <(tf_instance_ids "$PROJECT" | grep -v '^[[:space:]]*$')
 echo ""
+[ "${#IDS_VM[@]}" -gt 0 ] && vscode_liberar_com_titulo vscode_liberar_ids "${IDS_VM[@]}"
+
 echo ">> Terraform destroy..."
 echo ""
 

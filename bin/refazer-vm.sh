@@ -136,6 +136,8 @@ read -rp "Confirma refazer '$NOME'? (s/N): " CONFIRMA
 # ------------------------------------------------------------
 
 echo ""
+vscode_liberar_com_titulo vscode_liberar "$NOME" "$IP_ANTIGO"
+
 echo ">> Terraform apply -replace='$ALVO'..."
 echo ""
 
